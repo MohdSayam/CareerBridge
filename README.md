@@ -111,23 +111,12 @@ Browser (Vue 3 SPA on Vercel)
 
 ## The Real-Time Video Interview System
 
-One of the coolest parts of CareerBridge is the built-in video interviewing tool.
+Both participants open `/interview/<application_id>`. After login, Vue routes them to the student or company room. Flask validates the access token, account, scheduled application and ownership. One student and one company socket can join. The second browser sends a WebRTC offer. The first replies with an answer. Both exchange ICE candidates through Socket.IO. Audio, video and shared screens travel directly between browsers when possible, or via a TURN relay.
 
-It does **not** use paid APIs like Zoom, Twilio, or Agora. Instead, it uses native **WebRTC** for true peer-to-peer video calls, with a Socket.IO server handling the "signaling" (the initial connection handshake between two browsers). Once connected, video and audio stream directly between the two devices — the server is not involved.
-
-```
-Student Browser ←── WebRTC P2P stream ──→ Company Browser
-                         ↑
-               Socket.IO signaling (Flask)
-               Handles: join_room, offer, answer, ICE candidates
-```
-
-**Interview room features:**
-- Toggle camera and microphone on/off
-- Screen sharing (company can ask student to share their code editor)
-- Call duration timer
-- Company: take private notes during the call
-- Company: update candidate status (Shortlisted/Selected/Rejected) directly from the room
+- [InterviewRoom.vue](frontend/src/views/InterviewRoom.vue) handles devices, timing, screen sharing, notes and outcomes.
+- [interviewCall.js](frontend/src/services/interviewCall.js) handles signaling, SDP, ICE and reconnection.
+- [socket_server.py](backend/app/socket_server.py) authorizes participants and issues temporary TURN credentials.
+- [Deployment and testing](INTERVIEWS.md) covers HTTPS, TURN and verification.
 
 ---
 
@@ -144,13 +133,13 @@ CareerBridge/
 │   │   │   ├── company_routes.py  # Company dashboard, jobs, applicants
 │   │   │   └── admin_routes.py    # Admin dashboard, approvals
 │   │   ├── tasks.py               # All Celery background tasks
-│   │   ├── socketio_events.py     # WebRTC signaling events
+│   │   ├── socket_server.py     # WebRTC signaling events
 │   │   ├── mail.py                # Flask-Mail init
 │   │   └── cache.py               # Flask-Caching (Redis) init
 │   ├── celery_worker.py           # Celery app + beat schedule config
 │   ├── run.py                     # Flask app factory + SocketIO init
 │   ├── config.py                  # Environment-based configuration
-│   ├── gunicorn.conf.py           # Gunicorn + eventlet config for SocketIO
+│   ├── gunicorn.conf.py           # Gunicorn + threads config for SocketIO
 │   ├── supervisord.conf           # Runs gunicorn + celery-worker + celery-beat
 │   ├── Dockerfile                 # Single container for all 3 backend processes
 │   ├── requirements.txt
@@ -204,7 +193,7 @@ cp .env.sample .env
 cd ../frontend
 cp .env.template .env.local
 # Open .env.local and set:
-# VITE_API_BASE_URL=http://localhost:5000/api
+# VITE_API_BASE_URL=/api
 # VITE_GOOGLE_CLIENT_ID=your-google-client-id
 ```
 
@@ -307,9 +296,6 @@ Since everything runs on free plans, here are a few things to know:
 |----------|-------------|
 | `VITE_API_BASE_URL` | Backend API URL (e.g. `https://your-app.onrender.com/api`) |
 | `VITE_GOOGLE_CLIENT_ID` | Same Google OAuth Client ID as backend |
-| `VITE_TURN_SERVER` | (Optional) TURN server URL for strict firewall environments |
-| `VITE_TURN_USERNAME` | (Optional) TURN server username |
-| `VITE_TURN_CREDENTIAL` | (Optional) TURN server credential |
 
 ---
 

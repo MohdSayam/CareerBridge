@@ -4,15 +4,13 @@
 #
 # Services:
 #   redis         → Message broker + cache
-#   backend       → Flask API (gunicorn + eventlet for SocketIO)
+#   backend       → Flask API (gunicorn + threads for SocketIO)
 #   celery-worker → Background tasks (email, CSV, offer letters)
 #   celery-beat   → Scheduled tasks (reminders, reports, digest)
 #   frontend      → Vue 3 SPA served by Nginx (proxies /api to backend)
 #
 # Access: http://localhost
 # ────────────────────────────────────────────────────────────────────────────
-
-version: "3.9"
 
 services:
 
@@ -21,7 +19,7 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -32,6 +30,7 @@ services:
 
   # ── Flask Backend ──────────────────────────────────────────────────────────
   backend:
+    command: gunicorn -c gunicorn.conf.py run:app
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -45,7 +44,7 @@ services:
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
       - FLASK_ENV=production
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     volumes:
       - uploads_data:/app/uploads
     depends_on:
@@ -102,11 +101,11 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        # Points to backend service name inside Docker network
-        VITE_API_BASE_URL: http://localhost:5000/api
+        # Use the frontend reverse proxy
+        VITE_API_BASE_URL: /api
     restart: unless-stopped
     ports:
-      - "80:80"
+      - "${FRONTEND_BIND:-80}:80"
     depends_on:
       - backend
 

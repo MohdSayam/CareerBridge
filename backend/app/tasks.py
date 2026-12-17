@@ -2,6 +2,7 @@ from celery_worker import celery
 from datetime import datetime, timedelta
 from flask_mail import Message
 from app.mail import mail
+from app.cache import cache
 from run import app
 from app.models import Application, User, Student, Company, JobPosition, Placement
 import pytz
@@ -84,7 +85,7 @@ def send_otp_email_task(recipient_email, otp):
 def send_interview_reminders():
     """
     Run hourly. Emails students and companies for interviews happening
-    in the next 24 hours. Skips if already reminded (relies on interview_date window).
+    in the next 24 hours. Reserve each application and scheduled time once in Redis.
     """
     with app.app_context():
         now = datetime.now(IST).replace(tzinfo=None)
@@ -103,11 +104,14 @@ def send_interview_reminders():
         reminders_sent = 0
 
         for application in applications:
+            key = f"interview_reminder_{application.id}_{application.interview_date.strftime('%Y%m%d%H%M%S')}"
+            if not cache.add(key, True, timeout=25 * 3600):
+                continue
             student = application.student
             job = application.job
             company = job.company
             interview_time = format_ist(application.interview_date)
-            interview_url = f"{app.config.get('APP_BASE_URL', 'http://localhost:5173')}/interview/{application.id}"
+            interview_url = f"{app.config['APP_BASE_URL'].rstrip('/')}/interview/{application.id}"
 
             # Email student
             send_email(

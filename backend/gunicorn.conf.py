@@ -1,13 +1,10 @@
 # Gunicorn production config for CareerBridge
-# Flask-SocketIO requires eventlet worker class
-
 import os
 
-# Workers: keep low on free Render tier (0.1 vCPU shared)
-workers = int(os.environ.get("GUNICORN_WORKERS", 2))
-
-# eventlet is required for Flask-SocketIO (WebRTC signaling)
-worker_class = "eventlet"
+# Room membership is process-local. Serve concurrent sockets with threads.
+workers = 1
+worker_class = "gthread"
+threads = 64
 
 # Bind to 0.0.0.0 so Docker/Render can expose it
 bind = f"0.0.0.0:{os.environ.get('PORT', '5000')}"

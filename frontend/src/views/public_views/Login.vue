@@ -169,6 +169,9 @@ export default {
         localStorage.setItem("profile_complete", data.profile_complete)
       }
       
+      const id = this.$route.query.interview
+      if (typeof id === "string" && /^\d+$/.test(id) && data.profile_complete !== false && data.role !== "admin")
+        return this.$router.replace(`/interview/${id}`)
       if (data.role === "admin") this.$router.push("/admin")
       else if (data.role === "company") {
         if (data.profile_complete === false) this.$router.push("/company/profile")

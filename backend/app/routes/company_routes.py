@@ -1,5 +1,5 @@
 import os
-from flask import Blueprint, jsonify, request
+from flask import current_app, Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from datetime import datetime, timedelta
 
@@ -640,27 +640,19 @@ def update_application(application_id):
     if "feedback" in data:
         application.feedback = data["feedback"]
 
-    if "interview_date" in data:
-        if data["interview_date"]:
-            try:
-                dt_raw = data["interview_date"]
-                # Treat value from datetime-local input as IST directly (strip any Z/offset)
-                dt_raw_clean = dt_raw.replace('Z', '').split('+')[0].split('-')[0:3]
-                # Use fromisoformat cleanly — strip timezone info, treat as IST naive datetime
-                dt = datetime.fromisoformat(dt_raw.replace('Z', '').split('.')[0])
-                application.interview_date = dt
-            except ValueError:
-                return jsonify({
-                    "message": "Invalid interview date format"
-                }), 400
-        else:
-            application.interview_date = None
+    scheduled = application.status == "interview" and "interview_date" in data
+    if scheduled:
+        return save_schedule(application, data["interview_date"])
+    if application.status == "interview" and not application.interview_date:
+        return jsonify(message="An interview date is required"), 400
 
     db.session.commit()
 
     # Invalidate company dashboard cache so stats stay fresh after any status update
     try:
         cache.delete(f"company_dashboard_{company.id}")
+        cache.delete(f"student_applications_{application.student_id}")
+        cache.delete(f"student_dashboard_{application.student_id}")
     except Exception:
         pass
 
@@ -840,33 +832,41 @@ def schedule_interview(application_id):
     if "interview_date" not in data:
         return jsonify({"message": "interview_date is required"}), 400
 
+    if application.status not in ("applied", "shortlisted", "interview"):
+        return jsonify(message="Cannot schedule an interview from the current status."), 400
+    return save_schedule(application, data["interview_date"])
+
+
+def save_schedule(application, raw):
     try:
-        dt_raw = data["interview_date"]
-        # Treat datetime-local value as IST directly (no conversion)
-        dt = datetime.fromisoformat(dt_raw.replace('Z', '').split('.')[0])
-        application.interview_date = dt
-    except ValueError:
-        return jsonify({"message": "Invalid date format. Use ISO format."}), 400
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo:
+            dt = dt.astimezone(timezone(timedelta(hours=5, minutes=30))).replace(tzinfo=None)
+    except (TypeError, ValueError):
+        return jsonify(message="Invalid interview date"), 400
 
-    if application.status not in ["applied", "shortlisted", "interview"]:
-        return jsonify({"message": "Cannot schedule an interview from the current status."}), 400
-
+    changed = application.interview_date != dt
     application.status = "interview"
-    app_base_url = os.environ.get("APP_BASE_URL", "http://localhost:5173")
-    application.interview_link = f"/interview/room/{application.id}"
+    application.interview_date = dt
+    application.interview_link = f"/interview/{application.id}"
     db.session.commit()
-
-    student_email = application.student.user.email
-    company_email = application.job.company.user.email
-
-    app_base_url = os.environ.get("APP_BASE_URL", "http://localhost:5173")
     try:
-        msg = Message("Interview Scheduled",
-                      sender=("CareerBridge", os.environ.get("MAIL_DEFAULT_SENDER", "noreply@careerbridge.app")),
-                      recipients=[student_email, company_email])
-        msg.body = f"An interview has been scheduled for {dt.strftime('%d %b %Y at %I:%M %p')} IST.\nJoin the room here: {app_base_url}{application.interview_link}"
-        mail.send(msg)
-    except Exception as e:
-        print("Failed to send email:", e)
+        cache.delete(f"company_dashboard_{application.job.company_id}")
+        cache.delete(f"student_applications_{application.student_id}")
+        cache.delete(f"student_dashboard_{application.student_id}")
+    except Exception:
+        current_app.logger.warning("Dashboard cache unavailable")
 
-    return jsonify({"message": "Interview scheduled and emails sent successfully.", "link": application.interview_link}), 200
+    url = current_app.config["APP_BASE_URL"].rstrip("/") + application.interview_link
+    sent = None
+    if changed:
+        sent = True
+        for recipient in (application.student.user.email, application.job.company.user.email):
+            try:
+                msg = Message("Interview Scheduled", recipients=[recipient])
+                msg.body = f"Interview scheduled for {dt:%d %b %Y at %I:%M %p} IST.\nJoin here: {url}"
+                mail.send(msg)
+            except Exception:
+                sent = False
+                current_app.logger.exception("Interview notification failed")
+    return jsonify(message="Interview scheduled", link=application.interview_link, email_sent=sent)

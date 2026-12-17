@@ -1,103 +1,126 @@
-from flask_socketio import SocketIO, join_room, leave_room, emit
-import logging
+"""One authenticated socket per role per application, in a single threaded worker."""
+import base64
+import hashlib
+import hmac
+import os
+import time
+from threading import RLock
 
-socketio = SocketIO()
+from flask import request, session
+from flask_jwt_extended import decode_token
+from flask_jwt_extended.exceptions import JWTExtendedException
+from flask_socketio import emit
+from jwt.exceptions import InvalidTokenError
 
-# Track who is in each room: room_id -> list of session IDs
-rooms = {}
+from app.models import Application, User, db
+
+
+def turn_servers(user_id):
+    urls = [url.strip() for url in os.getenv("TURN_URLS", "").split(",")
+            if url.strip().startswith(("turn:", "turns:"))]
+    secret = os.getenv("TURN_SHARED_SECRET")
+    if not urls or not secret:
+        return []
+    username = f"{int(time.time()) + 14400}:{user_id}"
+    digest = hmac.new(secret.encode(), username.encode(), hashlib.sha1).digest()
+    return [dict(urls=urls, username=username, credential=base64.b64encode(digest).decode())]
+
+
+def participant(user_id, room):
+    user = db.session.get(User, user_id)
+    application = db.session.get(Application, room)
+    if not (user and user.is_active and application and application.status == "interview"
+            and application.interview_date):
+        return None
+    student, company = application.student, application.job.company
+    if student.is_blacklisted or company.is_blacklisted or company.approval_status != "approved":
+        return None
+    if user.role == "student" and student.user_id == user.id:
+        return "student"
+    if user.role == "company" and company.user_id == user.id:
+        return "company"
+
 
 def register_socket_handlers(sio):
-    
+    lock = RLock()
+    rooms = {}
+    memberships = {}
+
     @sio.on("connect")
-    def handle_connect():
-        logging.info(f"Client connected: {sio.sid if hasattr(sio, 'sid') else 'unknown'}")
-
-    @sio.on("disconnect")
-    def handle_disconnect():
-        # Clean up rooms on disconnect
-        sid = None
+    def connect(auth=None):
         try:
-            from flask import request
-            sid = request.sid
-        except Exception:
-            pass
-
-        if sid:
-            for room_id in list(rooms.keys()):
-                if sid in rooms[room_id]:
-                    rooms[room_id].remove(sid)
-                    # Notify the remaining peer
-                    emit("peer_disconnected", {"sid": sid}, room=room_id, skip_sid=sid)
-                    if not rooms[room_id]:
-                        del rooms[room_id]
-                    break
+            claims = decode_token(auth["token"])
+            if claims["type"] != "access":
+                return False
+            session["uid"] = int(claims["sub"])
+            session["expiry"] = claims["exp"]
+        except (InvalidTokenError, JWTExtendedException, ValueError, KeyError, TypeError):
+            return False
 
     @sio.on("join_interview")
-    def handle_join(data):
-        from flask import request
-        room_id = str(data.get("room_id"))
-        role = data.get("role", "unknown")
+    def join(data):
         sid = request.sid
+        room = str(data.get("room_id", "")) if isinstance(data, dict) else ""
+        if not room.isascii() or not room.isdigit() or len(room) > 10 or int(room) > 2147483647:
+            return emit("room_error", "Invalid interview link.")
+        room = str(int(room))
+        role = participant(session["uid"], int(room))
+        if not role or time.time() >= session["expiry"]:
+            return emit("room_error", "This interview is unavailable for your account.")
+        with lock:
+            if sid in memberships:
+                return emit("room_error", "Already in an interview.")
+            peers = rooms.setdefault(room, {})
+            # Only the reconnecting client remembers its previous socket ID.
+            # Recheck account ownership above before replacing a stale connection.
+            previous = peers.get(role)
+            if previous and data.get("resume") == previous:
+                memberships.pop(previous)
+                del peers[role]
+                emit("room_error", "This connection was replaced.", to=previous)
+            elif previous:
+                return emit("room_error", "Close your other interview tab and retry.")
+            other = next(iter(peers.values()), None)
+            peers[role] = sid
+            memberships[sid] = (room, role)
+            if other:
+                emit("peer_joined", {"sid": sid}, to=other)
+            emit("room_joined", {"peer": other, "iceServers": turn_servers(session["uid"])})
 
-        join_room(room_id)
-
-        if room_id not in rooms:
-            rooms[room_id] = []
-
-        rooms[room_id].append(sid)
-
-        peer_count = len(rooms[room_id])
-        logging.info(f"[Room {room_id}] {role} joined. Total peers: {peer_count}")
-
-        # Tell the joining peer how many people are already in the room
-        emit("room_joined", {
-            "room_id": room_id,
-            "peer_count": peer_count,
-            "should_initiate": peer_count == 2  # Second peer to join initiates the offer
-        })
-
-        # Notify others that a new peer joined
-        if peer_count > 1:
-            emit("peer_joined", {"sid": sid, "role": role}, room=room_id, skip_sid=sid)
+    def relay(event, key, data):
+        if not isinstance(data, dict) or not isinstance(data.get(key), dict):
+            return
+        with lock:
+            member = memberships.get(request.sid)
+            if not member or time.time() >= session["expiry"]:
+                return
+            room, role = member
+            other = rooms[room].get("student" if role == "company" else "company")
+            if other and other == data.get("peer"):
+                emit(event, {key: data[key], "from_sid": request.sid}, to=other)
 
     @sio.on("webrtc_offer")
-    def handle_offer(data):
-        from flask import request
-        room_id = str(data.get("room_id"))
-        emit("webrtc_offer", {
-            "sdp": data.get("sdp"),
-            "from_sid": request.sid
-        }, room=room_id, skip_sid=request.sid)
+    def offer(data):
+        relay("webrtc_offer", "sdp", data)
 
     @sio.on("webrtc_answer")
-    def handle_answer(data):
-        from flask import request
-        room_id = str(data.get("room_id"))
-        emit("webrtc_answer", {
-            "sdp": data.get("sdp"),
-            "from_sid": request.sid
-        }, room=room_id, skip_sid=request.sid)
+    def answer(data):
+        relay("webrtc_answer", "sdp", data)
 
     @sio.on("ice_candidate")
-    def handle_ice(data):
-        from flask import request
-        room_id = str(data.get("room_id"))
-        emit("ice_candidate", {
-            "candidate": data.get("candidate"),
-            "from_sid": request.sid
-        }, room=room_id, skip_sid=request.sid)
+    def candidate(data):
+        relay("ice_candidate", "candidate", data)
 
     @sio.on("leave_interview")
-    def handle_leave(data):
-        from flask import request
-        room_id = str(data.get("room_id"))
-        sid = request.sid
-
-        leave_room(room_id)
-        if room_id in rooms and sid in rooms[room_id]:
-            rooms[room_id].remove(sid)
-            if not rooms[room_id]:
-                del rooms[room_id]
-
-        emit("peer_disconnected", {"sid": sid}, room=room_id)
-        logging.info(f"[Room {room_id}] Peer {sid} left.")
+    @sio.on("disconnect")
+    def leave(reason=None):
+        with lock:
+            member = memberships.pop(request.sid, None)
+            if member:
+                room, role = member
+                peers = rooms[room]
+                del peers[role]
+                if peers:
+                    emit("peer_disconnected", {"sid": request.sid}, to=next(iter(peers.values())))
+                else:
+                    del rooms[room]

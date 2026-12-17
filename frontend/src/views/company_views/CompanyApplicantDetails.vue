@@ -172,8 +172,7 @@
                   </div>
                 </div>
                 <div class="mb-4">
-                  <label class="block text-xs font-bold text-gray-700 mb-1">Meeting Link (optional)</label>
-                  <input type="url" v-model="actionData.interview_link" placeholder="https://meet.google.com/..." class="w-full text-sm px-3 py-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+                  A private interview link will be generated automatically.
                 </div>
                 <div class="flex gap-2">
                   <button @click="submitAction('interview')" class="flex-1 bg-indigo-600 text-white text-xs font-bold py-2 rounded-lg hover:bg-indigo-700 transition" :disabled="actionLoading">
@@ -283,7 +282,6 @@ export default {
         interview_hour: "10",
         interview_minute: "00",
         interview_ampm: "AM",
-        interview_link: "",
         joining_date: ""
       },
       stages: ["applied", "shortlisted", "interview", "selected", "placed"]
@@ -377,7 +375,6 @@ export default {
           const combinedDate = `${this.actionData.interview_date}T${h.toString().padStart(2, '0')}:${this.actionData.interview_minute}:00`;
           
           payload.interview_date = combinedDate;
-          payload.interview_link = this.actionData.interview_link;
         } else if (actionType === 'placed') {
           if (!this.actionData.joining_date) {
             toast("Please select a joining date", "error");
@@ -387,12 +384,13 @@ export default {
           payload.joining_date = `${this.actionData.joining_date}T00:00:00`;
         }
 
-        await api.patch(`/company/application/${this.app.application_id}`, payload, { headers: this.getHeaders() });
+        const result = await api.patch(`/company/application/${this.app.application_id}`, payload, { headers: this.getHeaders() });
         
         this.app.status = actionType;
-        if (actionType === 'interview') this.app.interview_date = this.actionData.interview_date;
+        if (actionType === 'interview') this.app.interview_date = payload.interview_date;
         
         this.showActionForm = null;
+        if (result.data.email_sent === false) return toast("Interview saved. Email delivery failed. Both participants can join from their dashboards.", "error");
         toast(`Candidate moved to ${actionType} successfully`, "success");
       } catch (error) {
         toast(error.response?.data?.message || `Failed to process ${actionType}`, "error");

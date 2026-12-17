@@ -1,0 +1,14 @@
+services:
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: ["caddy", "reverse-proxy", "--from", "${INTERVIEW_DOMAIN:?Set INTERVIEW_DOMAIN}", "--to", "frontend:80"]
+    depends_on:
+      - frontend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+volumes:
+  caddy_data:

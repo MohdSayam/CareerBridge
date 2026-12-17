@@ -32,6 +32,17 @@ import InterviewRoom from "../views/InterviewRoom.vue"
 
 const routes = [
     {
+        path: "/interview/:id",
+        alias: "/interview/room/:id",
+        redirect: ({ params }) => {
+            const role = localStorage.getItem("role")
+            if (!/^\d+$/.test(params.id)) return "/"
+            if (!localStorage.getItem("access_token") || !["student", "company"].includes(role))
+                return { path: "/login", query: { interview: params.id } }
+            return `/${role}/interview/${params.id}`
+        }
+    },
+    {
         path: "/",
         name: "Home",
         component: Home

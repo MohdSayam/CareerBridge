@@ -1,8 +1,8 @@
 <template>
-  <div class="flex flex-col bg-white rounded-2xl overflow-hidden shadow-2xl border border-gray-200" style="height: 90vh;">
+  <div class="relative flex flex-col bg-white rounded-2xl overflow-hidden shadow-2xl border border-gray-200" style="height: 90vh;">
     
     <!-- Header Bar -->
-    <div class="bg-gray-50 border-b border-gray-200 px-6 py-3 flex items-center justify-between flex-shrink-0">
+    <div class="bg-gray-50 border-b border-gray-200 px-3 py-3 flex flex-wrap gap-2 items-center justify-between flex-shrink-0">
       <div class="flex items-center space-x-3">
         <div class="w-9 h-9 bg-indigo-600 rounded-lg flex items-center justify-center shadow-md">
           <Video class="w-5 h-5 text-white" />
@@ -18,13 +18,13 @@
               Connecting...
             </span>
             <span v-else class="px-2 py-0.5 bg-gray-200 rounded-full text-gray-600 text-[10px] font-bold uppercase tracking-wider">
-              Waiting for peer...
+              {{ statusMessage }}
             </span>
           </div>
           <p class="text-gray-500 text-xs mt-0.5">
             {{ role === 'company' 
               ? 'Candidate: ' + (applicationDetails?.student_name || 'Loading...') 
-              : 'Company: ' + (applicationDetails?.job?.company_name || applicationDetails?.company_name || 'Loading...') }}
+              : 'Company: ' + (applicationDetails?.company || applicationDetails?.job?.company_name || applicationDetails?.company_name || 'Loading...') }}
           </p>
         </div>
       </div>
@@ -41,29 +41,32 @@
     </div>
 
     <!-- Main Content -->
-    <div class="flex-1 flex overflow-hidden">
+    <div class="flex-1 flex flex-col lg:flex-row overflow-auto">
       
       <!-- Video Area -->
-      <div class="flex-1 relative bg-gray-100 flex flex-col">
+      <div class="flex-1 min-h-96 min-w-0 relative bg-gray-100 flex flex-col">
         
         <!-- Waiting / Error State -->
-        <div v-if="!callActive" class="absolute inset-0 flex flex-col items-center justify-center text-center px-8 z-10">
+        <div v-if="!callActive" class="absolute inset-0 flex flex-col items-center justify-center text-center px-5 pb-24 z-10">
           <div v-if="statusMessage" class="flex flex-col items-center">
-            <div class="w-20 h-20 bg-indigo-50 border-2 border-indigo-200 rounded-full flex items-center justify-center mb-6 shadow-sm">
+            <div class="hidden md:flex w-20 h-20 bg-indigo-50 border-2 border-indigo-200 rounded-full items-center justify-center mb-6 shadow-sm">
               <Loader2 v-if="connectionState === 'connecting'" class="w-10 h-10 text-indigo-500 animate-spin" />
               <Users v-else class="w-10 h-10 text-indigo-500" />
             </div>
             <h3 class="text-gray-900 text-xl font-bold mb-2">{{ statusMessage }}</h3>
             <p class="text-gray-500 text-sm max-w-sm">{{ statusSubtext }}</p>
+            <button v-if="connectionState === 'error'" class="mt-4 rounded-lg px-4 py-2 bg-indigo-600 text-white" @click="join">Retry</button>
           </div>
         </div>
 
+        <button v-if="blocked && callActive" class="absolute top-4 left-4 bg-white rounded-lg p-3 z-20" @click="playRemote">Play audio and video</button>
+        <p v-if="notice" class="absolute top-16 left-4 bg-white p-2 z-20" role="alert">{{ notice }}</p>
         <!-- Remote Video (full screen) -->
         <video 
           ref="remoteVideo"
           autoplay 
           playsinline
-          class="w-full h-full object-cover transition-opacity duration-500"
+          class="absolute inset-0 w-full h-full object-contain transition-opacity duration-500"
           :class="callActive ? 'opacity-100' : 'opacity-0'"
         ></video>
 
@@ -78,16 +81,16 @@
         </div>
 
         <!-- Local Video (Picture-in-Picture) -->
-        <div class="absolute bottom-24 right-4 w-44 h-32 bg-gray-900 rounded-xl overflow-hidden shadow-xl border border-gray-300 cursor-move z-20">
+        <div v-show="localStream && connectionState !== 'error'" class="absolute bottom-24 right-4 w-28 h-20 md:w-44 md:h-32 bg-gray-900 rounded-xl overflow-hidden shadow-xl border border-gray-300  z-20">
           <video 
             ref="localVideo" 
             autoplay 
             muted 
             playsinline
             class="w-full h-full object-cover"
-            :class="videoEnabled ? 'opacity-100' : 'opacity-0'"
+            :class="(videoEnabled || screenSharing) ? 'opacity-100' : 'opacity-0'"
           ></video>
-          <div v-if="!videoEnabled" class="absolute inset-0 flex items-center justify-center bg-gray-900">
+          <div v-if="!videoEnabled && !screenSharing" class="absolute inset-0 flex items-center justify-center bg-gray-900">
             <VideoOff class="w-8 h-8 text-gray-400" />
           </div>
           <span class="absolute bottom-1.5 left-2 text-white text-[9px] font-bold bg-black/60 px-1.5 py-0.5 rounded">
@@ -123,7 +126,7 @@
 
             <!-- Screen Share -->
             <button 
-              @click="toggleScreenShare"
+              @click="toggleScreenShare" :disabled="!callActive || sharingBusy"
               class="w-12 h-12 rounded-full flex items-center justify-center transition-all shadow-sm"
               :class="screenSharing ? 'bg-indigo-100 hover:bg-indigo-200 text-indigo-700' : 'bg-gray-100 hover:bg-gray-200 text-gray-700'"
               :title="screenSharing ? 'Stop sharing' : 'Share screen'"
@@ -144,7 +147,7 @@
       </div>
 
       <!-- Right Panel: Notes / Candidate Info -->
-      <div class="w-80 bg-white border-l border-gray-200 flex flex-col overflow-hidden flex-shrink-0">
+      <div class="w-full lg:w-80 bg-white border-l border-gray-200 flex flex-col overflow-auto flex-shrink-0">
         
         <!-- Candidate Info (Company View) -->
         <div v-if="role === 'company' && applicationDetails" class="p-4 border-b border-gray-200">
@@ -207,21 +210,11 @@
           </div>
         </div>
         <!-- Company: Actions -->
-        <div v-if="role === 'company' && applicationDetails" class="border-t border-gray-200 p-4">
+        <div v-if="role === 'company' && applicationDetails && currentStatus === 'interview'" class="border-t border-gray-200 p-4">
           <h3 class="text-gray-500 text-xs font-bold uppercase tracking-wider mb-3 flex items-center">
             <Check class="w-3.5 h-3.5 mr-1.5 text-green-500" /> Quick Actions
           </h3>
           <div class="grid grid-cols-2 gap-2 mb-3">
-            <button @click="updateStatus('shortlisted')"
-              :disabled="updatingStatus"
-              class="py-2 rounded-lg text-xs font-bold transition border shadow-sm" 
-              :class="currentStatus === 'shortlisted' ? 'bg-blue-600 text-white border-blue-500' : 'bg-white text-gray-700 border-gray-200 hover:border-blue-500 hover:text-blue-600'"
-            >Shortlist</button>
-            <button @click="updateStatus('interview')"
-              :disabled="updatingStatus"
-              class="py-2 rounded-lg text-xs font-bold transition border shadow-sm"
-              :class="currentStatus === 'interview' ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-white text-gray-700 border-gray-200 hover:border-indigo-500 hover:text-indigo-600'"
-            >In Progress</button>
             <button @click="updateStatus('selected')"
               :disabled="updatingStatus"
               class="py-2 rounded-lg text-xs font-bold transition border shadow-sm"
@@ -248,10 +241,11 @@
         </div>
         <h3 class="text-gray-900 text-xl font-bold mb-2">Interview Ended</h3>
         <p class="text-gray-500 text-sm mb-6">The call has ended. {{ role === 'company' ? 'Please update the candidate status before leaving.' : 'Thank you for attending! You will hear back from the company soon.' }}</p>
-        <div v-if="role === 'company'" class="grid grid-cols-2 gap-3 mb-4">
+        <div v-if="role === 'company' && currentStatus === 'interview'" class="grid grid-cols-2 gap-3 mb-4">
           <button @click="quickUpdateAndLeave('selected')" class="py-3 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold text-sm transition">Mark Selected</button>
           <button @click="quickUpdateAndLeave('rejected')" class="py-3 px-4 bg-red-700 hover:bg-red-800 text-white rounded-xl font-bold text-sm transition">Mark Rejected</button>
         </div>
+        <p role="alert" v-if="notice">{{ notice }}</p>
         <button @click="leaveRoom" class="w-full py-3 px-6 bg-gray-700 hover:bg-gray-600 text-white rounded-xl font-semibold text-sm transition">Leave Room</button>
       </div>
     </div>
@@ -259,23 +253,9 @@
 </template>
 
 <script>
-import { io } from "socket.io-client"
+import { openInterview } from "../services/interviewCall.js"
 import api from '../api/axios.js'
 import { Video, VideoOff, PhoneOff, Mic, MicOff, MonitorUp, ClipboardList, User, FileText, Check, Loader2, Users } from "lucide-vue-next"
-
-const ICE_SERVERS = {
-  iceServers: [
-    // Free Google STUN servers (works for same-network calls)
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-    // Local TURN server — configure IP in frontend/.env (run fix_turn_config.sh)
-    ...(import.meta.env.VITE_TURN_SERVER ? [{
-      urls: import.meta.env.VITE_TURN_SERVER,
-      username: import.meta.env.VITE_TURN_USERNAME,
-      credential: import.meta.env.VITE_TURN_CREDENTIAL
-    }] : [])
-  ]
-}
 
 export default {
   name: "InterviewRoom",
@@ -287,9 +267,15 @@ export default {
       applicationDetails: null,
       
       // WebRTC
-      peerConnection: null,
+      call: null,
+      display: null,
+      sharingBusy: false,
+      generation: 0,
+      problem: "",
+      notice: "",
+      blocked: false,
       localStream: null,
-      socket: null,
+
       
       // UI States
       callActive: false,
@@ -325,188 +311,103 @@ export default {
   },
   computed: {
     statusMessage() {
-      if (this.connectionState === "connecting") return "Setting up your camera..."
-      if (this.connectionState === "waiting") return "Waiting for the other participant..."
-      if (this.connectionState === "error") return "Connection Error"
-      return ""
+      return {
+        connecting: "Setting up your camera and microphone…",
+        joining: "Joining interview…",
+        waiting: "Waiting for the other participant…",
+        negotiating: "Connecting audio and video…",
+        reconnecting: "Reconnecting…",
+        error: "Unable to join"
+      }[this.connectionState]
     },
     statusSubtext() {
-      if (this.connectionState === "connecting") return "Please allow camera and microphone access when prompted."
-      if (this.connectionState === "waiting") return "Share this link with the other participant. The call will start automatically when they join."
+      if (this.connectionState === "error") return this.problem
+      if (this.connectionState === "waiting") return "Keep this tab open. The other participant can join from their dashboard."
       return ""
     }
   },
-  async mounted() {
-    await this.fetchDetails()
-    await this.startLocalMedia()
-    this.connectSignaling()
+  mounted() {
+    this.join()
   },
   beforeUnmount() {
     this.cleanupAll()
   },
   methods: {
-    getHeaders() {
-      return { Authorization: `Bearer ${localStorage.getItem("access_token")}` }
-    },
-
-    async fetchDetails() {
+    async join() {
+      this.cleanupAll()
+      const generation = this.generation
+      this.connectionState = "joining"
+      this.notice = ""
       try {
-        if (this.role === 'student') {
-          const res = await api.get('/student/applications', { headers: this.getHeaders() })
-          this.applicationDetails = res.data.find(a => a.application_id == this.applicationId)
-        } else {
-          const res = await api.get(`/company/application/${this.applicationId}`, { headers: this.getHeaders() })
-          this.applicationDetails = res.data
-        }
-        if (this.applicationDetails?.feedback) {
-          this.notes = this.applicationDetails.feedback
-        }
-        if (this.applicationDetails?.status) {
-          this.currentStatus = this.applicationDetails.status
-        }
-      } catch (e) {
-        console.error("Failed to fetch details:", e)
-      }
-    },
-
-    async startLocalMedia() {
-      this.connectionState = "connecting"
-      try {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
+        const student = this.role === "student"
+        const { data } = await api.get(student ? "/student/applications" : `/company/application/${this.applicationId}`)
+        if (generation !== this.generation) return
+        const details = student ? data.find(a => a.application_id == this.applicationId) : data
+        if (details?.status !== "interview" || !details.interview_date)
+          return this.fail("No scheduled interview is available for this account.")
+        if (!this.applicationDetails) this.notes = details.feedback || ""
+        this.applicationDetails = details
+        this.currentStatus = details.status
+        if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
+          return this.fail("Open the interview over HTTPS or localhost in a browser with camera support.")
+        this.connectionState = "connecting"
+        const stream = await navigator.mediaDevices.getUserMedia({
           video: { width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: { echoCancellation: true, noiseSuppression: true }
         })
-        this.$refs.localVideo.srcObject = this.localStream
-        this.connectionState = "waiting"
+        if (generation !== this.generation) {
+          stream.getTracks().forEach(track => track.stop())
+          return
+        }
+        this.localStream = stream
+        this.$refs.localVideo.srcObject = stream
+        for (const track of stream.getTracks()) {
+          track.enabled = track.kind === "video" ? this.videoEnabled : this.micEnabled
+          track.onended = () => this.fail("A device disconnected. Check your camera and microphone.")
+        }
+        this.connectionState = "joining"
+        this.call = openInterview({
+          origin: new URL(api.defaults.baseURL, location.href).origin,
+          room: this.applicationId, stream,
+          state: status => {
+            this.connectionState = status
+            this.callActive = status === "connected"
+            if (this.callActive) this.startTimer()
+            else this.stopTimer()
+          },
+          remote: media => {
+            if (this.$refs.remoteVideo) this.$refs.remoteVideo.srcObject = media
+            this.remoteStreamActive = !!media
+            this.blocked = false
+            if (media) this.playRemote()
+            else this.releaseDisplay()
+          },
+          fail: message => this.fail(message)
+        })
       } catch (err) {
-        console.error("Camera/mic access denied:", err)
-        this.connectionState = "error"
+        if (generation !== this.generation) return
+        this.fail({
+          NotAllowedError: "Allow camera and microphone access in your browser settings.",
+          NotFoundError: "Connect a camera and microphone before retrying.",
+          NotReadableError: "Close other applications using your camera or microphone."
+        }[err.name] || "Could not start the interview. Check your connection and account.")
       }
     },
 
-    connectSignaling() {
-      const baseUrl = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:5000/api").replace(/\/api\/?$/, "")
-      this.socket = io(baseUrl, {
-        transports: ["websocket", "polling"]
-      })
-
-      this.socket.on("connect", () => {
-        console.log("Connected to signaling server")
-        this.socket.emit("join_interview", {
-          room_id: this.applicationId,
-          role: this.role
-        })
-      })
-
-      this.socket.on("room_joined", (data) => {
-        console.log("Room joined:", data)
-        if (data.should_initiate) {
-          // We are the second to join — create offer
-          this.createPeerConnection()
-          this.createOffer()
-        }
-      })
-
-      this.socket.on("peer_joined", async (data) => {
-        console.log("Peer joined, setting up peer connection")
-        if (!this.peerConnection) {
-          this.createPeerConnection()
-        }
-      })
-
-      this.socket.on("webrtc_offer", async (data) => {
-        console.log("Received offer")
-        if (!this.peerConnection) this.createPeerConnection()
-        await this.peerConnection.setRemoteDescription(new RTCSessionDescription(data.sdp))
-        const answer = await this.peerConnection.createAnswer()
-        await this.peerConnection.setLocalDescription(answer)
-        this.socket.emit("webrtc_answer", {
-          room_id: this.applicationId,
-          sdp: answer
-        })
-      })
-
-      this.socket.on("webrtc_answer", async (data) => {
-        console.log("Received answer")
-        await this.peerConnection.setRemoteDescription(new RTCSessionDescription(data.sdp))
-      })
-
-      this.socket.on("ice_candidate", async (data) => {
-        if (data.candidate && this.peerConnection) {
-          try {
-            await this.peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate))
-          } catch (e) {
-            console.warn("ICE candidate error:", e)
-          }
-        }
-      })
-
-      this.socket.on("peer_disconnected", () => {
-        console.log("Peer disconnected")
-        this.callActive = false
-        this.remoteStreamActive = false
-        this.connectionState = "waiting"
-        if (this.$refs.remoteVideo) this.$refs.remoteVideo.srcObject = null
-        if (this.peerConnection) {
-          this.peerConnection.close()
-          this.peerConnection = null
-        }
-        this.stopTimer()
-      })
-    },
-
-    createPeerConnection() {
-      this.peerConnection = new RTCPeerConnection(ICE_SERVERS)
-
-      // Add local tracks
-      if (this.localStream) {
-        this.localStream.getTracks().forEach(track => {
-          this.peerConnection.addTrack(track, this.localStream)
-        })
-      }
-
-      // Handle ICE candidates
-      this.peerConnection.onicecandidate = (event) => {
-        if (event.candidate) {
-          this.socket.emit("ice_candidate", {
-            room_id: this.applicationId,
-            candidate: event.candidate
-          })
-        }
-      }
-
-      // Handle remote stream
-      this.peerConnection.ontrack = (event) => {
-        console.log("Remote track received")
-        const [remoteStream] = event.streams
-        if (this.$refs.remoteVideo) {
-          this.$refs.remoteVideo.srcObject = remoteStream
-        }
-        this.callActive = true
-        this.remoteStreamActive = true
-        this.startTimer()
-      }
-
-      this.peerConnection.onconnectionstatechange = () => {
-        const state = this.peerConnection.connectionState
-        console.log("Connection state:", state)
-        if (state === "disconnected" || state === "failed" || state === "closed") {
-          this.callActive = false
-          this.stopTimer()
-        }
+    async playRemote() {
+      const video = this.$refs.remoteVideo
+      try {
+        await video.play()
+        this.blocked = false
+      } catch {
+        this.blocked = !!video.srcObject
       }
     },
 
-    async createOffer() {
-      const offer = await this.peerConnection.createOffer({
-        offerToReceiveAudio: true,
-        offerToReceiveVideo: true
-      })
-      await this.peerConnection.setLocalDescription(offer)
-      this.socket.emit("webrtc_offer", {
-        room_id: this.applicationId,
-        sdp: offer
-      })
+    fail(message) {
+      this.cleanupAll()
+      this.problem = message
+      this.connectionState = "error"
     },
 
     toggleMic() {
@@ -529,52 +430,54 @@ export default {
       }
     },
 
-    async toggleScreenShare() {
-      if (!this.screenSharing) {
-        try {
-          const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true })
-          const screenTrack = screenStream.getVideoTracks()[0]
-          
-          if (this.peerConnection) {
-            const sender = this.peerConnection.getSenders().find(s => s.track?.kind === "video")
-            if (sender) sender.replaceTrack(screenTrack)
-          }
-          
-          this.$refs.localVideo.srcObject = screenStream
-          this.screenSharing = true
+    releaseDisplay() {
+      this.display?.getTracks().forEach(track => track.stop())
+      this.display = null
+      this.screenSharing = false
+      if (this.$refs.localVideo) this.$refs.localVideo.srcObject = this.localStream
+    },
 
-          screenTrack.onended = () => {
-            this.stopScreenShare()
-          }
-        } catch (e) {
-          console.error("Screen share failed:", e)
-        }
-      } else {
-        this.stopScreenShare()
+    async toggleScreenShare() {
+      if (this.display) return this.stopScreenShare()
+      this.sharingBusy = true
+      this.notice = ""
+      const call = this.call
+      let display
+      try {
+        display = await navigator.mediaDevices.getDisplayMedia({ video: true })
+        if (!this.callActive || this.call !== call) return
+        const track = display.getVideoTracks()[0]
+        await call.replaceVideo(track)
+        if (!this.callActive || this.call !== call) return
+        this.display = display
+        this.screenSharing = true
+        this.$refs.localVideo.srcObject = display
+        track.onended = () => this.stopScreenShare()
+        if (track.readyState === "ended") await this.stopScreenShare()
+      } catch (err) {
+        if (err.name !== "NotAllowedError") this.notice = "Screen sharing failed. Check browser support and permissions."
+      } finally {
+        if (display !== this.display) display?.getTracks().forEach(track => track.stop())
+        this.sharingBusy = false
       }
     },
 
     async stopScreenShare() {
-      this.screenSharing = false
-      if (this.localStream && this.peerConnection) {
-        const videoTrack = this.localStream.getVideoTracks()[0]
-        const sender = this.peerConnection.getSenders().find(s => s.track?.kind === "video")
-        if (sender && videoTrack) sender.replaceTrack(videoTrack)
-        this.$refs.localVideo.srcObject = this.localStream
+      this.releaseDisplay()
+      try {
+        await this.call?.replaceVideo(this.localStream.getVideoTracks()[0])
+      } catch {
+        this.notice = "Camera could not be restored. Rejoin to retry."
       }
     },
 
     endCall() {
-      if (this.socket) {
-        this.socket.emit("leave_interview", { room_id: this.applicationId })
-      }
       this.cleanupAll()
-      // Show outcome banner instead of immediately going back
       this.showOutcomeBanner = true
     },
 
     leaveRoom() {
-      this.$router.go(-1)
+      this.$router.replace(`/${this.role}`)
     },
 
     async updateStatus(newStatus) {
@@ -584,12 +487,12 @@ export default {
       try {
         await api.patch(`/company/application/${this.applicationId}`, {
           status: newStatus
-        }, { headers: this.getHeaders() })
+        })
         this.currentStatus = newStatus
         this.statusUpdated = true
         setTimeout(() => { this.statusUpdated = false }, 3000)
       } catch (e) {
-        console.error("Failed to update status:", e)
+        this.notice = e.response?.data?.message || "Could not save the result."
       } finally {
         this.updatingStatus = false
       }
@@ -597,24 +500,23 @@ export default {
 
     async quickUpdateAndLeave(newStatus) {
       await this.updateStatus(newStatus)
-      this.$router.go(-1)
+      if (this.currentStatus === newStatus) this.leaveRoom()
     },
 
     cleanupAll() {
+      this.generation++
       this.stopTimer()
-      if (this.localStream) {
-        this.localStream.getTracks().forEach(t => t.stop())
-      }
-      if (this.peerConnection) {
-        this.peerConnection.close()
-      }
-      if (this.socket) {
-        this.socket.disconnect()
-      }
+      this.callActive = false
+      this.call?.close()
+      this.call = null
+      this.localStream?.getTracks().forEach(track => track.stop())
+      this.localStream = null
+      this.releaseDisplay()
     },
 
     startTimer() {
-      this.callStartTime = Date.now()
+      if (this.timerInterval) return
+      this.callStartTime ??= Date.now()
       this.timerInterval = setInterval(() => {
         const elapsed = Math.floor((Date.now() - this.callStartTime) / 1000)
         const m = String(Math.floor(elapsed / 60)).padStart(2, "0")
@@ -637,11 +539,11 @@ export default {
       try {
         await api.patch(`/company/application/${this.applicationId}`, {
           feedback: this.notes
-        }, { headers: this.getHeaders() })
+        })
         this.notesSaved = true
         setTimeout(() => { this.notesSaved = false }, 3000)
       } catch (e) {
-        console.error("Failed to save notes:", e)
+        this.notice = "Could not save notes. Please retry."
       } finally {
         this.savingNotes = false
       }

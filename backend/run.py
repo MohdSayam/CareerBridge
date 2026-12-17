@@ -29,7 +29,7 @@ jwt = JWTManager(app)
 CORS(app, resources={r"/*": {"origins": "*"}})
 
 # Initialize Socket.IO with CORS support
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading", logger=False, engineio_logger=False)
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading", async_handlers=False, logger=False, engineio_logger=False)
 
 # Register WebRTC signaling handlers
 from app.socket_server import register_socket_handlers
