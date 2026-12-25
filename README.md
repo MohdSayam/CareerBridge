@@ -1,14 +1,12 @@
 <div align="center">
 
-# CareerBridge — Campus Placement Portal
+# CareerBridge
 
-**A full-stack campus placement management platform built by a student, for students.**
+Campus placements for students, recruiters and college staff.
 
-🌐 **[Live Demo → frontend-zeta-opal-iuysvy4bmk.vercel.app](https://frontend-zeta-opal-iuysvy4bmk.vercel.app)**
-&nbsp;·&nbsp;
-🎬 **[Watch Product Demo →](#)** *(video coming soon)*
+[Live demo](https://frontend-zeta-opal-iuysvy4bmk.vercel.app/) · [Dashboard screenshots](https://mohdsayam.github.io/#careerbridge)
 
-> ⚡ **First-time visitors:** The backend is hosted on Render's free tier and goes to sleep after 15 minutes of inactivity. Your **very first action** (login, register, etc.) might take up to **60 seconds** to respond while the server wakes up. Just wait — don't refresh — and after that everything is fast and normal!
+The first request may take a minute while the server wakes up.
 
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-3.1-000000?style=flat-square&logo=flask)
@@ -27,11 +25,9 @@
 
 ## What is CareerBridge?
 
-CareerBridge is a complete campus placement management platform I built for my Modern Application Development college project. The goal was simple: our college placement process was fragmented — students tracked applications on spreadsheets, companies emailed résumés back and forth, and admins had no central visibility. I wanted to fix that by building a real, production-ready system.
+I built CareerBridge for my Modern Application Development course at IIT Madras. Students track applications, recruiters manage job postings and interviews, and placement staff approve companies and track offers.
 
-The result is a full-stack web application where **students** can apply for jobs and join live video interviews, **companies** can post jobs and manage their entire hiring pipeline, and **administrators** can oversee everything from a central dashboard — all in one place, accessible from any browser.
-
-> **Tried it yet?** Visit the live deployment: [frontend-zeta-opal-iuysvy4bmk.vercel.app](https://frontend-zeta-opal-iuysvy4bmk.vercel.app)
+After grading, I added video interviews so students and recruiters can meet inside the portal.
 
 ---
 
@@ -369,13 +365,13 @@ This means abandoned registrations automatically disappear from Redis after 10 m
 
 ## License
 
-This project is open source under the [MIT License](LICENSE). Feel free to fork it, adapt it, and build your own placement portal on top of it. A credit in your README is always appreciated!
+This project is open source under the MIT License. Feel free to fork it, adapt it, and build your own placement portal on top of it. A credit in your README is always appreciated!
 
 ---
 
 <div align="center">
 
-Built with a lot of ☕ and debugging sessions by **Sayam Ansari**
+Built by **Mohd Sayam**
 
 *Modern Application Development II — College Project*
 
