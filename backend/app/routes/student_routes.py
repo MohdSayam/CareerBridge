@@ -1,7 +1,8 @@
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy import or_
-from datetime import datetime
+from sqlalchemy.exc import IntegrityError
+from datetime import datetime, timezone
 
 from app.models import User, db, Student, Company, JobPosition, Application, Placement
 from app.cache import cache
@@ -12,9 +13,14 @@ student_bp = Blueprint(
     url_prefix="/api/student"
 )
 
+def utc_now():
+    """Match the existing timezone-naive job deadline columns."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 def get_current_student():
     user_id = get_jwt_identity()
-    user = User.query.get(int(user_id))
+    user = db.session.get(User, int(user_id))
 
     if not user or user.role!= "student":
         return None
@@ -55,7 +61,7 @@ def dashboard():
             Company.approval_status == "approved",
             Company.is_blacklisted == False,
             JobPosition.status == "approved",
-            JobPosition.application_deadline >= datetime.utcnow()
+            JobPosition.application_deadline >= utc_now()
         ).count()
     )
 
@@ -92,7 +98,7 @@ def dashboard():
             Company.approval_status == "approved",
             Company.is_blacklisted == False,
             JobPosition.status == "approved",
-            JobPosition.application_deadline >= datetime.utcnow()
+            JobPosition.application_deadline >= utc_now()
         )
         .order_by(JobPosition.id.desc())
         .limit(3).all()
@@ -141,15 +147,14 @@ def dashboard():
 
 @student_bp.route("/jobs", methods=["GET"])
 @jwt_required()
-@cache.cached(timeout=300, key_prefix="student_jobs")
 def get_jobs():
-    student = get_current_student()
+    if not get_current_student():
+        return jsonify(message="Unauthorized"), 403
+    return _cached_get_jobs()
 
-    if not student:
-        return jsonify({
-            "message":"Unauthorized"
-        }), 403
-    
+
+@cache.cached(timeout=300, key_prefix="student_jobs")
+def _cached_get_jobs():
     jobs = (
         JobPosition.query
         .join(Company)
@@ -157,7 +162,7 @@ def get_jobs():
             Company.approval_status == "approved",
             Company.is_blacklisted == False,
             JobPosition.status == "approved",
-            JobPosition.application_deadline >= datetime.utcnow()
+            JobPosition.application_deadline >= utc_now()
         ).all()
     )
 
@@ -185,15 +190,14 @@ def get_jobs():
 
 @student_bp.route("/jobs/search", methods=["GET"])
 @jwt_required()
-@cache.cached(timeout=300, query_string=True)
 def search_jobs():
-    student = get_current_student() 
+    if not get_current_student():
+        return jsonify(message="Unauthorized"), 403
+    return _cached_search_jobs()
 
-    if not student:
-        return jsonify({
-            "message": "Unauthorized"
-        }), 403
-    
+
+@cache.cached(timeout=300, query_string=True)
+def _cached_search_jobs():
     search = request.args.get("search")
 
     query = (
@@ -203,7 +207,7 @@ def search_jobs():
             Company.approval_status == "approved",
             Company.is_blacklisted == False,
             JobPosition.status == "approved",
-            JobPosition.application_deadline >= datetime.utcnow()
+            JobPosition.application_deadline >= utc_now()
         )
     )
 
@@ -244,7 +248,7 @@ def get_job_details(job_id):
     if not student:
         return jsonify({"message": "Unauthorized"}), 403
         
-    job = JobPosition.query.get(job_id)
+    job = db.session.get(JobPosition, job_id)
     if not job or job.status != "approved":
         return jsonify({"message": "Job not found or not active"}), 404
         
@@ -282,7 +286,7 @@ def apply_job(job_id):
             "message": "Unauthorized"
         }), 403
     
-    job = JobPosition.query.get(job_id)
+    job = db.session.get(JobPosition, job_id)
 
     if not job:
         return jsonify({
@@ -306,27 +310,22 @@ def apply_job(job_id):
             "message": "Job is not available"
         }), 400
     
-    if job.application_deadline < datetime.utcnow():
+    if job.application_deadline < utc_now():
         return jsonify({
             "message": "Job deadline is passed"
         }), 400
     
 
-    # prevention to duplicate application
-    existing = Application.query.filter_by(student_id=student.id, job_id=job.id).first()
-
-    if existing:
-        return jsonify({
-            "message": "You have already applied"
-        }), 400
-    
-    application = Application(
-        student_id = student.id,
-        job_id = job.id
-    )
-
-    db.session.add(application)
-    db.session.commit()
+    # Let the unique_student_job constraint arbitrate simultaneous submissions.
+    pair = {"student_id": student.id, "job_id": job.id}
+    db.session.add(Application(**pair))
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        if Application.query.filter_by(**pair).first() is None:
+            raise
+        return jsonify(message="You have already applied"), 400
 
     # Invalidate student caches so dashboard/applications reflect new data
     cache.delete(f"student_dashboard_{student.id}")

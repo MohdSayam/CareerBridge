@@ -103,6 +103,7 @@ services:
       args:
         # Use the frontend reverse proxy
         VITE_API_BASE_URL: /api
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
     restart: unless-stopped
     ports:
       - "${FRONTEND_BIND:-80}:80"

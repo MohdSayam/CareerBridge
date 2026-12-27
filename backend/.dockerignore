@@ -4,7 +4,7 @@ __pycache__/
 *.pyc
 *.pyo
 .env
-.env.local
+.env.*
 *.db
 *.sqlite
 celerybeat-schedule*

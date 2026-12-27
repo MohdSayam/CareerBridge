@@ -4,7 +4,7 @@ from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identi
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 from datetime import datetime, timedelta
-import random
+import secrets
 import re
 import os
 import urllib.parse
@@ -24,7 +24,7 @@ def is_strong_password(password):
     return re.match(regex, password)
 
 def generate_otp():
-    return str(random.randint(100000, 999999))
+    return str(100000 + secrets.randbelow(900000))
 
 
 @auth_bp.route("/register", methods=["POST"])
@@ -53,21 +53,17 @@ def register():
     try:
         # Store pending registration in Redis for 10 minutes
         pending_data = {
-            "password": password,
+            "password_hash": generate_password_hash(password),
             "name": name,
             "role": role,
             "otp": otp
         }
         cache.set(f"registration_otp_{email}", pending_data, timeout=600)
         
-        # --- Fallback for testing ---
-        print(f"\n[DEV FALLBACK] OTP for {email} is: {otp}\n", flush=True)
-        # ----------------------------
-        
         from app.tasks import send_otp_email_task
         send_otp_email_task.delay(email, otp)
-    except Exception as e:
-        return jsonify({"message": f"Registration service temporarily unavailable: {str(e)}"}), 500
+    except Exception:
+        return jsonify(message="Registration service temporarily unavailable"), 503
 
     return jsonify({"message": "OTP sent to your email. Please verify to complete registration."}), 201
     
@@ -79,10 +75,10 @@ def verify_email():
     
     try:
         pending_data = cache.get(f"registration_otp_{email}")
-    except Exception as e:
-        return jsonify({"message": f"Verification service temporarily unavailable: {str(e)}"}), 500
+    except Exception:
+        return jsonify(message="Verification service temporarily unavailable"), 503
         
-    if not pending_data:
+    if not pending_data or "password_hash" not in pending_data:
         return jsonify({"message": "Invalid or expired OTP. Please register again."}), 400
         
     if pending_data["otp"] != otp:
@@ -91,7 +87,7 @@ def verify_email():
     # OTP is valid, now we insert into the database
     new_user = User(
         email=email,
-        password_hash=generate_password_hash(pending_data["password"]),
+        password_hash=pending_data["password_hash"],
         role=pending_data["role"],
         is_active=True,
         is_verified=True
@@ -99,7 +95,7 @@ def verify_email():
     
     try:
         db.session.add(new_user)
-        db.session.commit()
+        db.session.flush()
 
         if pending_data["role"] == "student":
             new_student = Student(
@@ -133,9 +129,9 @@ def verify_email():
             pass # Non-critical if delete fails
         return jsonify({"message": "Email verified successfully"}), 200
         
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({"message": "Registration failed", "error": str(e)}), 500
+        return jsonify(message="Registration failed"), 500
 
 @auth_bp.route("/login", methods=["POST"])
 def login():
